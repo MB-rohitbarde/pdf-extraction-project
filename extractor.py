@@ -1010,7 +1010,7 @@ RULES: Use exact text when available, else infer. Missing: null (text), [] (list
 
     def extract_text_from_pdf(self, pdf_path: str) -> str:
         """
-        Extract text from a PDF file using PyMuPDF.
+        Extract text from a PDF file using the configured PDF extractor.
         
         Args:
             pdf_path: Path to the PDF file.
@@ -1018,32 +1018,14 @@ RULES: Use exact text when available, else infer. Missing: null (text), [] (list
         Returns:
             Extracted text from the PDF.
         """
-        if not PDF_SUPPORT:
-            raise ImportError("PyMuPDF is required for PDF support. Install it with: pip install PyMuPDF")
+        # Import here to avoid circular imports
+        from pdf_extractors import PDFExtractorFactory
         
-        text_parts = []
-        try:
-            print(f"Opening PDF: {pdf_path}", flush=True)
-            pdf_document = fitz.open(pdf_path)
-            total_pages = len(pdf_document)
-            print(f"PDF has {total_pages} pages. Extracting text...", flush=True)
-            
-            for i in range(total_pages):
-                page_num = i + 1
-                if page_num % 5 == 0 or page_num == total_pages:
-                    print(f"  Processing page {page_num}/{total_pages}...", flush=True)
-                
-                page = pdf_document[i]
-                page_text = page.get_text()
-                if page_text:
-                    text_parts.append(page_text)
-            
-            pdf_document.close()
-            total_chars = sum(len(t) for t in text_parts)
-            print(f"Text extraction complete. Total characters: {total_chars:,}", flush=True)
-            return "\n\n".join(text_parts)
-        except Exception as e:
-            raise RuntimeError(f"Failed to extract text from PDF: {e}")
+        # Get extractor from factory (uses PDF_EXTRACTOR env var or defaults to mupdf)
+        extractor = PDFExtractorFactory.create()
+        
+        # Extract text using the configured extractor
+        return extractor.extract(pdf_path)
 
     def extract_from_file(self, file_path: str) -> Dict[str, Any]:
         """
@@ -1058,6 +1040,25 @@ RULES: Use exact text when available, else infer. Missing: null (text), [] (list
         # Check if it's a PDF file
         if file_path.lower().endswith('.pdf'):
             raw_text = self.extract_text_from_pdf(file_path)
+            
+            # Check if text extraction failed (scanned/image PDF)
+            if not raw_text or len(raw_text.strip()) == 0:
+                print("="*60, flush=True)
+                print("WARNING: No text extracted from PDF!", flush=True)
+                print("This PDF appears to be scanned/image-based.", flush=True)
+                print("="*60, flush=True)
+                print("SOLUTIONS:", flush=True)
+                print("1. Use Docling extractor (has OCR support):", flush=True)
+                print('   $env:PDF_EXTRACTOR="docling"', flush=True)
+                print('   python extractor.py "input\\your_file.pdf"', flush=True)
+                print("2. Note: Docling first run downloads models (~500MB, 5-10 min)", flush=True)
+                print("3. After models download, Docling can extract text from scanned PDFs", flush=True)
+                print("="*60, flush=True)
+                raise RuntimeError(
+                    "PDF text extraction failed - no text found. "
+                    "This PDF may be scanned/image-based. "
+                    "Try using Docling extractor (has OCR): PDF_EXTRACTOR=docling"
+                )
         else:
             # Assume it's a text file
             with open(file_path, 'r', encoding='utf-8') as f:
@@ -1169,7 +1170,11 @@ def main():
     # Get model from .env or use default llama-3.1-8b-instant
     model = os.getenv("MODEL_NAME") or os.getenv("model_name") or "llama-3.1-8b-instant"
     
+    # Get PDF extractor from .env or use default mupdf
+    pdf_extractor_name = os.getenv("PDF_EXTRACTOR", "mupdf").lower()
+    
     print(f"Provider: {provider}, Model: {model}", flush=True)
+    print(f"PDF Extractor: {pdf_extractor_name}", flush=True)
     print("Creating HealthcareExtractor instance...", flush=True)
     extractor = HealthcareExtractor(api_key=api_key, provider=provider, model=model)
     print("Extractor created successfully!", flush=True)
